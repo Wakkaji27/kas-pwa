@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#111827">
+  <title>KasPWA - Catatan Keuangan</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --bg: #f9fafb; --card: #ffffff; --text: #111827; --muted: #6b7280;
+      --border: #e5e7eb; --primary: #111827; --green: #059669; --red: #dc2626;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding-bottom: 40px; }
+    header { background: var(--primary); color: #fff; padding: 16px 20px; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 10; }
+    header h1 { margin: 0; font-size: 1.15rem; }
+    .container { max-width: 720px; margin: 0 auto; padding: 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .stat-box { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px; text-align: center; }
+    .stat-label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; }
+    .stat-val { font-size: 1rem; font-weight: 700; margin-top: 4px; }
+    .text-green { color: var(--green); }
+    .text-red { color: var(--red); }
+    .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+    .tab-btn { flex: 1; padding: 10px; border: 1px solid var(--border); background: #fff; border-radius: 8px; font-weight: 600; cursor: pointer; }
+    .tab-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .form-group { margin-bottom: 12px; }
+    label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 4px; }
+    input, select { width: 100%; padding: 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 0.95rem; }
+    .btn { width: 100%; padding: 12px; border: none; border-radius: 8px; background: var(--primary); color: #fff; font-weight: 600; font-size: 1rem; cursor: pointer; }
+    .btn-sm { padding: 6px 10px; font-size: 0.8rem; border-radius: 6px; border: 1px solid var(--border); background: #fff; cursor: pointer; }
+    .btn-del { color: var(--red); border-color: #fecaca; }
+    .trx-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--border); }
+    .trx-item:last-child { border-bottom: none; }
+    .badge { font-size: 0.7rem; padding: 2px 6px; border-radius: 4px; font-weight: 600; }
+    .badge-in { background: #d1fae5; color: var(--green); }
+    .badge-out { background: #fee2e2; color: var(--red); }
+    .charts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 600px) { .charts-grid, .grid-3 { grid-template-columns: 1fr; } }
+    #loader { text-align: center; padding: 12px; font-size: 0.9rem; color: var(--muted); display: none; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>KasPWA</h1>
+  <button class="btn-sm" onclick="fetchData()">↻ Sinkronkan</button>
+</header>
+
+<div class="container">
+  <div id="loader">Memproses data dengan Google Sheets...</div>
+
+  <!-- Filter Laporan Harian / Bulanan -->
+  <div class="card">
+    <div class="tabs">
+      <button class="tab-btn active" id="tabHarian" onclick="setMode('harian')">Laporan Harian</button>
+      <button class="tab-btn" id="tabBulanan" onclick="setMode('bulanan')">Laporan Bulanan</button>
+    </div>
+    <div id="filterHarian">
+      <input type="date" id="inputTanggalFilter" onchange="renderDashboard()">
+    </div>
+    <div id="filterBulanan" style="display:none;">
+      <input type="month" id="inputBulanFilter" onchange="renderDashboard()">
+    </div>
+  </div>
+
+  <!-- Ringkasan Saldo -->
+  <div class="grid-3" style="margin-bottom: 16px;">
+    <div class="stat-box">
+      <div class="stat-label">Uang Masuk</div>
+      <div class="stat-val text-green" id="sumMasuk">Rp 0</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-label">Uang Keluar</div>
+      <div class="stat-val text-red" id="sumKeluar">Rp 0</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-label">Selisih / Saldo</div>
+      <div class="stat-val" id="sumSaldo">Rp 0</div>
+    </div>
+  </div>
+
+  <!-- Visualisasi Grafik -->
+  <div class="card">
+    <h3 style="margin-top:0; font-size:1rem;">Informasi Grafis</h3>
+    <div class="charts-grid">
+      <div>
+        <canvas id="chartArusKas"></canvas>
+      </div>
+      <div>
+        <canvas id="chartKategori"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- Form Create & Update -->
+  <div class="card">
+    <h3 id="formTitle" style="margin-top:0; font-size:1rem;">Catat Transaksi Baru</h3>
+    <form id="trxForm" onsubmit="handleFormSubmit(event)">
+      <input type="hidden" id="trxId">
+      <div class="grid-3">
+        <div class="form-group">
+          <label>Tanggal</label>
+          <input type="date" id="fTanggal" required>
+        </div>
+        <div class="form-group">
+          <label>Tipe</label>
+          <select id="fTipe" onchange="updateKategoriDropdown()" required>
+            <option value="Masuk">Uang Masuk</option>
+            <option value="Keluar">Uang Keluar</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Kategori</label>
+          <select id="fKategori" required></select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Nominal (Rp)</label>
+        <input type="number" id="fNominal" min="1" placeholder="Contoh: 50000" required>
+      </div>
+      <div class="form-group">
+        <label>Catatan</label>
+        <input type="text" id="fCatatan" placeholder="Keterangan singkat...">
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button type="submit" class="btn" id="btnSubmit">Simpan Transaksi</button>
+        <button type="button" class="btn-sm" id="btnCancelEdit" style="display:none;" onclick="resetForm()">Batal</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Daftar Riwayat Transaksi (Read, Update, Delete) -->
+  <div class="card">
+    <h3 style="margin-top:0; font-size:1rem;">Daftar Transaksi Periode Ini</h3>
+    <div id="trxList"></div>
+  </div>
+</div>
+
+<script>
+  // GANTI DENGAN URL WEB APP GOOGLE APPS SCRIPT ANDA
+  const API_URL = "https://script.google.com/macros/s/AKfycbzhNIRNQ2sTzBqZrimjQlS18pbnU7QDyGSAomD8pvBmWAuLrHZzIa5xsNdNE3HKD39-Hg/exec";
+
+  let allTransaksi = [];
+  let allKategori = [];
+  let reportMode = 'harian';
+  let chartBar = null;
+  let chartDoughnut = null;
+
+  // Registrasi Service Worker PWA
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js')
+      .then(() => console.log('Service Worker terdaftar'))
+      .catch(err => console.error('SW gagal:', err));
+  }
+
+  // Inisialisasi Tanggal Hari Ini
+  window.onload = () => {
+    const today = new Date().toISOString().split('T')[0];
+    document.getElementById('inputTanggalFilter').value = today;
+    document.getElementById('inputBulanFilter').value = today.slice(0, 7);
+    document.getElementById('fTanggal').value = today;
+    fetchData();
+  };
+
+  function setLoader(show) {
+    document.getElementById('loader').style.display = show ? 'block' : 'none';
+  }
+
+  // READ: Ambil data dari Google Sheets
+  async function fetchData() {
+    setLoader(true);
+    try {
+      const res = await fetch(API_URL);
+      const data = await res.json();
+      if (data.status === 'success') {
+        allTransaksi = data.transaksi;
+        allKategori = data.kategori;
+        updateKategoriDropdown();
+        renderDashboard();
+      } else {
+        alert('Gagal memuat data: ' + data.message);
+      }
+    } catch (err) {
+      alert('Koneksi gagal. Periksa URL API atau internet Anda.');
+    } finally {
+      setLoader(false);
+    }
+  }
+
+  // Update opsi dropdown kategori sesuai tipe (Masuk/Keluar)
+  function updateKategoriDropdown(selectedKat = '') {
+    const tipe = document.getElementById('fTipe').value;
+    const select = document.getElementById('fKategori');
+    const filtered = allKategori.filter(k => k.Tipe === tipe);
+    
+    select.innerHTML = filtered.map(k => 
+      `<option value="${k.Nama_Kategori}" ${k.Nama_Kategori === selectedKat ? 'selected' : ''}>${k.Nama_Kategori}</option>`
+    ).join('');
+  }
+
+  // CREATE & UPDATE: Kirim data ke GAS menggunakan text/plain agar bebas CORS preflight
+  async function handleFormSubmit(e) {
+    e.preventDefault();
+    const id = document.getElementById('trxId').value;
+    const payload = {
+      action: id ? 'update' : 'create',
+      id: id,
+      tanggal: document.getElementById('fTanggal').value,
+      tipe: document.getElementById('fTipe').value,
+      kategori: document.getElementById('fKategori').value,
+      nominal: Number(document.getElementById('fNominal').value),
+      catatan: document.getElementById('fCatatan').value
+    };
+
+    setLoader(true);
+    try {
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      });
+      const result = await res.json();
+      if (result.status === 'success') {
+        resetForm();
+        await fetchData();
+      } else {
+        alert('Error: ' + result.message);
+      }
+    } catch (err) {
+      alert('Gagal menyimpan transaksi.');
+    } finally {
+      setLoader(false);
+    }
+  }
+
+  // Isi form untuk mode EDIT
+  function editTrx(id) {
+    const trx = allTransaksi.find(t => t.ID === id);
+    if (!trx) return;
+    
+    document.getElementById('formTitle').innerText = 'Edit Transaksi';
+    document.getElementById('btnSubmit').innerText = 'Update Transaksi';
+    document.getElementById('btnCancelEdit').style.display = 'inline-block';
+    
+    document.getElementById('trxId').value = trx.ID;
+    document.getElementById('fTanggal').value = trx.Tanggal;
+    document.getElementById('fTipe').value = trx.Tipe;
+    updateKategoriDropdown(trx.Kategori);
+    document.getElementById('fNominal').value = trx.Nominal;
+    document.getElementById('fCatatan').value = trx.Catatan;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function resetForm() {
+    document.getElementById('trxForm').reset();
+    document.getElementById('trxId').value = '';
+    document.getElementById('fTanggal').value = new Date().toISOString().split('T')[0];
+    document.getElementById('formTitle').innerText = 'Catat Transaksi Baru';
+    document.getElementById('btnSubmit').innerText = 'Simpan Transaksi';
+    document.getElementById('btnCancelEdit').style.display = 'none';
+    updateKategoriDropdown();
+  }
+
+  // DELETE: Hapus transaksi
+  async function deleteTrx(id) {
+    if (!confirm('Hapus transaksi ini secara permanen?')) return;
+    setLoader(true);
+    try {
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'delete', id: id })
+      });
+      const result = await res.json();
+      if (result.status === 'success') {
+        await fetchData();
+      } else {
+        alert('Gagal menghapus: ' + result.message);
+      }
+    } catch (err) {
+      alert('Terjadi kesalahan jaringan.');
+    } finally {
+      setLoader(false);
+    }
+  }
+
+  // Switch Mode Laporan Harian / Bulanan
+  function setMode(mode) {
+    reportMode = mode;
+    document.getElementById('tabHarian').classList.toggle('active', mode === 'harian');
+    document.getElementById('tabBulanan').classList.toggle('active', mode === 'bulanan');
+    document.getElementById('filterHarian').style.display = mode === 'harian' ? 'block' : 'none';
+    document.getElementById('filterBulanan').style.display = mode === 'bulanan' ? 'block' : 'none';
+    renderDashboard();
+  }
+
+  function formatRupiah(num) {
+    return 'Rp ' + Number(num).toLocaleString('id-ID');
+  }
+
+  // Render Laporan, List & Grafik
+  function renderDashboard() {
+    let filtered = [];
+    if (reportMode === 'harian') {
+      const tgl = document.getElementById('inputTanggalFilter').value;
+      filtered = allTransaksi.filter(t => t.Tanggal === tgl);
+    } else {
+      const bln = document.getElementById('inputBulanFilter').value; // YYYY-MM
+      filtered = allTransaksi.filter(t => String(t.Tanggal).startsWith(bln));
+    }
+
+    // Hitung Total Masuk, Keluar & Saldo
+    let totalMasuk = 0, totalKeluar = 0;
+    filtered.forEach(t => {
+      if (t.Tipe === 'Masuk') totalMasuk += Number(t.Nominal);
+      else totalKeluar += Number(t.Nominal);
+    });
+
+    document.getElementById('sumMasuk').innerText = formatRupiah(totalMasuk);
+    document.getElementById('sumKeluar').innerText = formatRupiah(totalKeluar);
+    const saldo = totalMasuk - totalKeluar;
+    const elSaldo = document.getElementById('sumSaldo');
+    elSaldo.innerText = formatRupiah(saldo);
+    elSaldo.className = 'stat-val ' + (saldo >= 0 ? 'text-green' : 'text-red');
+
+    // Render List Transaksi
+    const listEl = document.getElementById('trxList');
+    if (filtered.length === 0) {
+      listEl.innerHTML = '<p style="color:#6b7280; text-align:center;">Belum ada transaksi pada periode ini.</p>';
+    } else {
+      listEl.innerHTML = filtered.slice().reverse().map(t => `
+        <div class="trx-item">
+          <div>
+            <span class="badge ${t.Tipe === 'Masuk' ? 'badge-in' : 'badge-out'}">${t.Tipe}</span>
+            <strong>${t.Kategori}</strong> <small style="color:#6b7280;">(${t.Tanggal})</small>
+            <div style="font-size:0.85rem; color:#4b5563; margin-top:2px;">${t.Catatan || '-'}</div>
+          </div>
+          <div style="text-align:right;">
+            <div class="stat-val ${t.Tipe === 'Masuk' ? 'text-green' : 'text-red'}" style="font-size:0.95rem;">
+              ${t.Tipe === 'Masuk' ? '+' : '-'} ${formatRupiah(t.Nominal)}
+            </div>
+            <div style="margin-top:6px;">
+              <button class="btn-sm" onclick="editTrx('${t.ID}')">Edit</button>
+              <button class="btn-sm btn-del" onclick="deleteTrx('${t.ID}')">Hapus</button>
+            </div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    renderCharts(totalMasuk, totalKeluar, filtered);
+  }
+
+  // Render Informasi Grafis menggunakan Chart.js
+  function renderCharts(masuk, keluar, dataPeriode) {
+    // 1. Grafik Perbandingan Masuk vs Keluar
+    const ctxBar = document.getElementById('chartArusKas').getContext('2d');
+    if (chartBar) chartBar.destroy();
+    chartBar = new Chart(ctxBar, {
+      type: 'bar',
+      data: {
+        labels: ['Uang Masuk', 'Uang Keluar'],
+        datasets: [{
+          label: 'Total (Rp)',
+          data: [masuk, keluar],
+          backgroundColor: ['#059669', '#dc2626'],
+          borderRadius: 6
+        }]
+      },
+      options: { plugins: { legend: { display: false }, title: { display: true, text: 'Arus Kas Periode Ini' } } }
+    });
+
+    // 2. Grafik Proporsi Pengeluaran per Kategori
+    const pengeluaranKat = {};
+    dataPeriode.filter(t => t.Tipe === 'Keluar').forEach(t => {
+      pengeluaranKat[t.Kategori] = (pengeluaranKat[t.Kategori] || 0) + Number(t.Nominal);
+    });
+
+    const ctxPie = document.getElementById('chartKategori').getContext('2d');
+    if (chartDoughnut) chartDoughnut.destroy();
+    chartDoughnut = new Chart(ctxPie, {
+      type: 'doughnut',
+      data: {
+        labels: Object.keys(pengeluaranKat).length ? Object.keys(pengeluaranKat) : ['Belum ada pengeluaran'],
+        datasets: [{
+          data: Object.values(pengeluaranKat).length ? Object.values(pengeluaranKat) : [1],
+          backgroundColor: ['#111827', '#4b5563', '#9ca3af', '#d97706', '#dc2626', '#2563eb']
+        }]
+      },
+      options: { plugins: { title: { display: true, text: 'Rincian Kategori Keluar' } } }
+    });
+  }
+</script>
+</body>
+</html>
